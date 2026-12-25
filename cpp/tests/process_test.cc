@@ -7,6 +7,26 @@
 
 namespace {
 
+TEST(ProcessTest, SilentAudioUsesLogMelFloor)
+{
+    constexpr int kAudioLength = 2 * kHopLength;
+    constexpr int kMelColumns = kSampleRate / kHopLength;
+    AudioBuffer audio;
+    audio.data.resize(kAudioLength, 0.0f);
+    audio.numFrames = kAudioLength;
+    const std::vector<float> melFilters(kNumMels * kMelFilterSize, 1.0f);
+    std::vector<float> melSpectrogram(kNumMels * kMelColumns);
+
+    preprocessAudio(&audio, melFilters.data(), melSpectrogram, 1);
+
+    for (int row = 0; row < kNumMels; ++row) {
+        for (int column = 0; column < kAudioLength / kHopLength; ++column) {
+            // (log10(1e-10) + 4) / 4
+            EXPECT_FLOAT_EQ(melSpectrogram[row * kMelColumns + column], -1.5f);
+        }
+    }
+}
+
 TEST(ProcessTest, ReflectionPaddingExcludesEndpoints)
 {
     const std::vector<float> input = {0.0f, 1.0f, 2.0f, 3.0f};

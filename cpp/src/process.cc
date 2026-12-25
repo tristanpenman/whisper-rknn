@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -163,7 +164,7 @@ void clampAndNormalize(std::vector<float>& melSpectrogram, int rows, int columns
     constexpr float kScalingFactor = 0.25f;
     constexpr float kShiftValue = 4.0f;
 
-    float maxValue = melSpectrogram[0];
+    float maxValue = -std::numeric_limits<float>::infinity();
     for (int i = 0; i < rows * columns; ++i) {
         const float value = std::max(melSpectrogram[i], kMinimumValue);
         melSpectrogram[i] = std::log10(value);
