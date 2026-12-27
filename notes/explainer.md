@@ -92,7 +92,7 @@ The source also contains scalar STFT code behind the disabled `#else` branch. `E
 
 ## 3. Loading the encoder and decoder
 
-Whisper's learned neural network is split into two `.rknn` files. [`cpp/src/whisper.cc`](../cpp/src/whisper.cc) wraps both with the same `RknnAppContext`, while `RknnWhisperContext` in [`cpp/src/whisper.h`](../cpp/src/whisper.h) owns one context for the encoder and one for the decoder.
+Whisper's learned neural network is split into two `.rknn` files. [`cpp/src/whisper_rknn.cc`](../cpp/src/whisper_rknn.cc) wraps both with the same `RknnAppContext`, while `RknnWhisperContext` in [`cpp/src/whisper_rknn.h`](../cpp/src/whisper_rknn.h) owns one context for the encoder and one for the decoder.
 
 `initializeWhisperModel()` calls `rknn_init()` to load a model and create an RKNN context. It then queries the number and attributes of all input and output tensors with `rknn_query()`, prints their shapes, formats, types, and quantization information, and retains copies of that metadata. The C++ pipeline uses the encoder input metadata to derive the chunk length and uses the decoder input metadata to bound token generation.
 
@@ -122,14 +122,14 @@ RKNN output buffers are returned to the runtime with `rknn_outputs_release()` af
 
 The pipeline deliberately divides work between general-purpose Arm CPU code and the Rockchip inference runtime:
 
-| Work                                                | Implementation                                   | Typical processor              |
-|-----------------------------------------------------|--------------------------------------------------|--------------------------------|
-| Decode the audio container into samples             | libsndfile in `audio_utils.c`                    | CPU                            |
-| Stereo-to-mono conversion and linear resampling     | Project loops in `audio_utils.c`                 | CPU                            |
-| Windowing and Mel matrix arithmetic                 | NEON path in `process.cc`                        | Arm CPU SIMD                   |
-| Short-time Fourier transforms                       | FFTW single-precision API in `process.cc`        | CPU                            |
-| Whisper encoder and decoder transformer graphs      | RKNN models through `whisper.cc`                 | Rockchip execution runtime/NPU |
-| Greedy token selection and text assembly            | Project code in `process.cc` and `whisper.cc`    | CPU                            |
+| Work                                                  | Implementation                                     | Typical processor                |
+|-------------------------------------------------------|----------------------------------------------------|----------------------------------|
+| Decode the audio container into samples               | libsndfile in `audio_utils.c`                      | CPU                              |
+| Stereo-to-mono conversion and linear resampling       | Project loops in `audio_utils.c`                   | CPU                              |
+| Windowing and Mel matrix arithmetic                   | NEON path in `process.cc`                          | Arm CPU SIMD                     |
+| Short-time Fourier transforms                         | FFTW single-precision API in `process.cc`          | CPU                              |
+| Whisper encoder and decoder transformer graphs        | RKNN models through `whisper_rknn.cc`              | Rockchip execution runtime/NPU   |
+| Greedy token selection and text assembly              | Project code in `process.cc` and `whisper_rknn.cc` | CPU                              |
 
 ## Current boundaries
 
@@ -141,6 +141,6 @@ This code is a deliberately small demonstration, so its boundaries are worth kee
 - Resampling is simple linear interpolation rather than a band-limited production-quality resampler.
 - Decoding uses the model's fixed token input, which is 12 tokens in the bundled decoder, so it cannot generate beyond the remaining context after the initial prompt.
 - English and Chinese are the only task choices wired into the CLI.
-- The exported encoder and decoder must have compatible fixed context dimensions and match the special-token conventions in `main.cc`, `whisper.cc`, and the Python implementation.
+- The exported encoder and decoder must have compatible fixed context dimensions and match the special-token conventions in `main.cc`, `whisper_rknn.cc`, and the Python implementation.
 
 Within those constraints, the implementation contains the complete path from an audio file to printed text: libsndfile supplies samples, FFTW and CPU vector code turn them into the features Whisper expects, RKNN runs the learned encoder and decoder, and the vocabulary layer turns the decoder's token choices into a transcription.

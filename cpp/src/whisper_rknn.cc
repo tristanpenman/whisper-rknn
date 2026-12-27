@@ -1,4 +1,5 @@
 // Copyright (c) 2024 by Rockchip Electronics Co., Ltd. All Rights Reserved.
+// Copyright (c) 2026 Tristan Penman
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,95 +13,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "whisper.h"
+#include "whisper_rknn.h"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <limits>
-#include <string>
 #include <utility>
 #include <vector>
 
+#include <rknn_api.h>
+
 #include "logger.h"
 #include "rknn_utils.h"
-#include "string_utils.h"
+
+namespace whisper_rknn {
 
 namespace {
-
-constexpr int kStartOfTranscriptToken = 50258;
-constexpr int kEndOfTextToken = 50257;
-constexpr int kChineseTaskToken = 50260;
-constexpr int kTranscribeToken = 50359;
-constexpr int kNoTimestampsToken = 50363;
-constexpr int kTimestampBeginToken = 50364;
-constexpr int kMaxInitialTimestampIndex = 50;
-constexpr int kMaxDecodeIterations = 1000;
-
-int timestampArgmax(const float* decoderOutput, int tokenIndex, const std::vector<int>& generatedTokens)
-{
-    const int outputOffset = tokenIndex * kVocabSize;
-    const float* logits = decoderOutput + outputOffset;
-    const bool isFirstToken = generatedTokens.empty();
-    const bool lastWasTimestamp =
-        !isFirstToken && generatedTokens.back() >= kTimestampBeginToken;
-    const bool penultimateWasTimestamp =
-        generatedTokens.size() < 2 || generatedTokens[generatedTokens.size() - 2] >= kTimestampBeginToken;
-
-    const float negativeInfinity = -std::numeric_limits<float>::infinity();
-    std::vector<float> filteredLogits(logits, logits + kVocabSize);
-    filteredLogits[kNoTimestampsToken] = negativeInfinity;
-
-    if (isFirstToken) {
-        std::fill(filteredLogits.begin(), filteredLogits.begin() + kTimestampBeginToken, negativeInfinity);
-        const int firstDisallowedTimestamp = kTimestampBeginToken + kMaxInitialTimestampIndex + 1;
-        std::fill(filteredLogits.begin() + firstDisallowedTimestamp, filteredLogits.end(), negativeInfinity);
-        const auto maximum = std::max_element(filteredLogits.begin(), filteredLogits.end());
-        return static_cast<int>(maximum - filteredLogits.begin());
-    }
-
-    if (lastWasTimestamp) {
-        if (penultimateWasTimestamp) {
-            std::fill(filteredLogits.begin() + kTimestampBeginToken, filteredLogits.end(), negativeInfinity);
-        } else {
-            std::fill(filteredLogits.begin(), filteredLogits.begin() + kEndOfTextToken, negativeInfinity);
-        }
-    }
-
-    auto lastTimestamp = std::find_if(generatedTokens.rbegin(), generatedTokens.rend(), [](int token) {
-        return token >= kTimestampBeginToken;
-    });
-    if (lastTimestamp != generatedTokens.rend()) {
-        int minimumTimestamp = *lastTimestamp;
-        if (!lastWasTimestamp || penultimateWasTimestamp) {
-            ++minimumTimestamp;
-        }
-        minimumTimestamp = std::min(minimumTimestamp, kVocabSize);
-        std::fill(
-            filteredLogits.begin() + kTimestampBeginToken,
-            filteredLogits.begin() + minimumTimestamp,
-            negativeInfinity);
-    }
-
-    const auto timestampBegin = filteredLogits.begin() + kTimestampBeginToken;
-    const float maxTimestampLogit = *std::max_element(timestampBegin, filteredLogits.end());
-    if (std::isfinite(maxTimestampLogit)) {
-        float timestampProbabilitySum = 0.0f;
-        for (auto iterator = timestampBegin; iterator != filteredLogits.end(); ++iterator) {
-            timestampProbabilitySum += std::exp(*iterator - maxTimestampLogit);
-        }
-        const float timestampLogProbability = maxTimestampLogit + std::log(timestampProbabilitySum);
-        const float maxTextLogit = *std::max_element(filteredLogits.begin(), timestampBegin);
-        if (timestampLogProbability > maxTextLogit) {
-            std::fill(filteredLogits.begin(), timestampBegin, negativeInfinity);
-        }
-    }
-
-    const auto maximum = std::max_element(filteredLogits.begin(), filteredLogits.end());
-    return static_cast<int>(maximum - filteredLogits.begin());
-}
 
 int runEncoder(
     RknnAppContext* appContext,
@@ -153,29 +82,16 @@ int runDecoder(
     int decoderInputSize,
     TranscriptionHypothesis& transcriptionHypothesis)
 {
-    const int initialPromptLength = enableTimestamps ? 3 : 4;
-
-    // The decoder graph is exported with a fixed token input length, so the
-    // model itself determines how many tokens can be decoded.
     if (appContext->inputAttributes.empty()) {
         LOG(ERROR) << "Decoder model does not report any input tensors";
         return -1;
     }
-    const int tokenInputLength = static_cast<int>(appContext->inputAttributes[0].n_elems);
-    if (tokenInputLength <= initialPromptLength) {
-        LOG(ERROR) << "Decoder token input length is " << tokenInputLength << ", but at least "
-                   << initialPromptLength + 1 << " is required";
-        return -1;
-    }
 
     rknn_input inputs[2] = {};
-    rknn_output outputs[1] = {};
-
     inputs[0].index = 0;
     inputs[0].type = RKNN_TENSOR_INT64;
-    std::vector<std::int64_t> tokenInput(tokenInputLength);
-    inputs[0].size = tokenInput.size() * sizeof(std::int64_t);
-    inputs[0].buf = tokenInput.data();
+    const auto tokenInputLength = appContext->inputAttributes[0].n_elems;
+    inputs[0].size = tokenInputLength * sizeof(std::int64_t);
 
     inputs[1].index = 1;
     inputs[1].type = RKNN_TENSOR_FLOAT32;
@@ -183,68 +99,36 @@ int runDecoder(
     inputs[1].size = encoderInput.size() * sizeof(float);
     inputs[1].buf = encoderInput.data();
 
-    const std::array<std::int64_t, 4> initialPrompt = {
-        kStartOfTranscriptToken, taskCode, kTranscribeToken, kNoTimestampsToken
-    };
+    return decodeWhisperTokens(
+        tokenInputLength, vocab, taskCode, enableTimestamps,
+        [&](std::vector<std::int64_t>& tokens, const int tokenIndex, float* const logits) {
+            inputs[0].buf = tokens.data();
+            int result = rknn_inputs_set(appContext->rknnContext, 2, inputs);
+            if (result < 0) {
+                LOG(ERROR) << "rknn_inputs_set failed: " << rknn_utils::rknnErrorMessage(result);
+                return result;
+            }
 
-    int nextToken = kStartOfTranscriptToken;
-    int tokenCount = initialPromptLength;
-    int iterationCount = 0;
+            result = rknn_run(appContext->rknnContext, nullptr);
+            if (result < 0) {
+                LOG(ERROR) << "rknn_run failed: " << rknn_utils::rknnErrorMessage(result);
+                return result;
+            }
 
-    std::copy_n(initialPrompt.begin(), initialPromptLength, tokenInput.begin());
+            rknn_output outputs[1] = {};
+            outputs[0].want_float = 1;
+            result = rknn_outputs_get(appContext->rknnContext, 1, outputs, nullptr);
+            if (result < 0) {
+                LOG(ERROR) << "rknn_outputs_get failed: " << rknn_utils::rknnErrorMessage(result);
+                return result;
+            }
 
-    int result = 0;
-    while (nextToken != kEndOfTextToken && tokenCount < tokenInputLength && iterationCount < kMaxDecodeIterations) {
-        ++iterationCount;
-
-        result = rknn_inputs_set(appContext->rknnContext, 2, inputs);
-        if (result < 0) {
-            LOG(ERROR) << "rknn_inputs_set failed: " << rknn_utils::rknnErrorMessage(result);
-            goto cleanup;
-        }
-
-        result = rknn_run(appContext->rknnContext, nullptr);
-        if (result < 0) {
-            LOG(ERROR) << "rknn_run failed: " << rknn_utils::rknnErrorMessage(result);
-            goto cleanup;
-        }
-
-        outputs[0].want_float = 1;
-        result = rknn_outputs_get(appContext->rknnContext, 1, outputs, nullptr);
-        if (result < 0) {
-            LOG(ERROR) << "rknn_outputs_get failed: " << rknn_utils::rknnErrorMessage(result);
-            goto cleanup;
-        }
-
-        const float* decoderOutput = static_cast<const float*>(outputs[0].buf);
-        nextToken = enableTimestamps
-            ? timestampArgmax(decoderOutput, tokenCount - 1, transcriptionHypothesis.tokenIds)
-            : argmax(decoderOutput, tokenCount - 1);
-
-        transcriptionHypothesis.tokenIds.push_back(nextToken);
-        transcriptionHypothesis.text += vocab[nextToken].token;
-
-        if (nextToken != kEndOfTextToken) {
-            tokenInput[tokenCount] = nextToken;
-            ++tokenCount;
-        }
-
-        rknn_outputs_release(appContext->rknnContext, 1, outputs);
-        outputs[0].buf = nullptr;
-    }
-
-    replaceSubstring(transcriptionHypothesis.text, "\u0120", " ");
-    replaceSubstring(transcriptionHypothesis.text, "<|endoftext|>", "");
-    replaceSubstring(transcriptionHypothesis.text, "\n", "");
-
-    if (!transcriptionHypothesis.text.empty()) {
-        if (taskCode == kChineseTaskToken) {
-            transcriptionHypothesis.text = decodeBase64(transcriptionHypothesis.text);
-        }
-    }
-
-cleanup:
-    return result;
+            const float* const decoderOutput = static_cast<const float*>(outputs[0].buf);
+            std::copy_n(decoderOutput + static_cast<std::size_t>(tokenIndex) * kVocabSize, kVocabSize, logits);
+            rknn_outputs_release(appContext->rknnContext, 1, outputs);
+            return result;
+        },
+        transcriptionHypothesis);
 }
 
 }  // namespace
@@ -395,3 +279,5 @@ int runWhisperInference(
     transcriptionHypothesis = std::move(decodedHypothesis);
     return 0;
 }
+
+}  // namespace whisper_rknn

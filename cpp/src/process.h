@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,21 @@ struct VocabEntry
     int index = 0;
     std::string token;
 };
+
+struct TranscriptionHypothesis
+{
+    std::vector<int> tokenIds;
+    std::string text;
+};
+
+// The decoder callback writes the logits for the requested token position.
+int decodeWhisperTokens(
+    int tokenInputLength,
+    const VocabEntry* vocab,
+    int taskCode,
+    bool enableTimestamps,
+    const std::function<int(std::vector<std::int64_t>&, int, float*)>& runDecoderStep,
+    TranscriptionHypothesis& hypothesis);
 
 int readVocab(const char* fileName, VocabEntry* vocab);
 

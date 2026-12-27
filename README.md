@@ -72,7 +72,7 @@ This project targets Rockchip Linux and Android devices based on the RK3588. CMa
 * `cpp/tests/` - Native unit tests.
 * `notes/` - Design notes and implementation research.
 * `scripts/` - Linux and Android build helper scripts.
-* `thirdparty/` - Bundled RKNN, libsndfile, and FFTW headers and prebuilt libraries.
+* `thirdparty/` - Bundled RKNN, libsndfile, FFTW, and ONNX Runtime headers and prebuilt libraries.
 * `CMakeLists.txt` - Shared CMake build configuration.
 * `Dockerfile.android` - Android NDK build environment.
 * `Dockerfile.native` - Linux/aarch64 cross-build environment.
@@ -90,9 +90,13 @@ This project targets Rockchip Linux and Android devices based on the RK3588. CMa
 
 RKNN, libsndfile, and FFTW are provided under `thirdparty/`. JSON for Modern C++ and GoogleTest are fetched by CMake while configuring the build.
 
+The [ONNX Runtime 1.32.0 Linux ARM64 CPU release](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0) is vendored for the CPU backend. The [headers](thirdparty/onnxruntime/include/) and [shared libraries](thirdparty/onnxruntime/Linux/aarch64/) come from `onnxruntime-linux-aarch64-1.32.0.tgz`.
+
+The [Android ARM64 shared library](thirdparty/onnxruntime/Android/arm64-v8a/libonnxruntime.so) comes from `jni/arm64-v8a/libonnxruntime.so` in the matching [ONNX Runtime 1.32.0 Android AAR](https://central.sonatype.com/artifact/com.microsoft.onnxruntime/onnxruntime-android/1.32.0).
+
 ## Models and Data
 
-The executable requires two compatible RKNN model files:
+The executable requires a compatible encoder and decoder pair. The RKNN model files are:
 
 | File            | Purpose                                       |
 |-----------------|-----------------------------------------------|
@@ -242,12 +246,14 @@ Build the CLI for a 64-bit Rockchip Linux target using the Docker wrapper:
 ./scripts/build-native.sh docker
 ```
 
-The resulting executable is written to `build-native/whisper_rknn`. Because this is an aarch64 cross-build intended for a Rockchip target, it cannot be run directly on a typical x86 development machine.
+The resulting executable is written to `build-native/bin/whisper-rknn`. Because this is an aarch64 cross-build intended for a Rockchip target, it cannot be run directly on a typical x86 development machine.
+
+To deploy and transcribe a WAV file over SSH, run `./scripts/run-native-batch.sh user@device` for batch transcription or `./scripts/run-native-streaming.sh user@device` for streaming. Run either command from the repository root. Both scripts default to `model/` and `samples/jfk.wav` and deploy to `.whisper-rknn` in the SSH user's home directory unless `REMOTE_DIR` is set.
 
 Copy the executable, model files, data assets, and RKNN runtime library to the device. For example:
 
 ```bash
-scp build-native/whisper_rknn user@device:/opt/whisper-rknn/
+scp build-native/bin/whisper-rknn user@device:/opt/whisper-rknn/
 scp encoder.rknn decoder.rknn user@device:/opt/whisper-rknn/model/
 scp model/mel_80_filters.txt model/vocab_en.txt model/vocab_zh.txt \
   user@device:/opt/whisper-rknn/model/
@@ -270,7 +276,9 @@ The CLI accepts the encoder, decoder, transcription task, and input audio path a
   <encoder_path> <decoder_path> <task> <audio_path>
 ```
 
-Pass `--disable-neon` to use the scalar Mel-spectrogram matrix multiplication implementation. This is useful for comparing its output with the default Arm NEON implementation. Pass `--enable-timestamps` to include Whisper segment timestamp markers. The chunk length and decoder's fixed token input length are read from the RKNN model tensor dimensions at load time, so neither needs to be passed on the command line.
+Both batch and streaming select RKNN for a pair of `.rknn` paths and the CPU backend for a pair of `.onnx` paths. The latter requires `ENABLE_ONNX_RUNTIME` and loads ONNX Runtime on demand. The runner scripts deploy the runtime for an ONNX model pair. For manual deployments, put `libonnxruntime.so.1` (Linux) or `libonnxruntime.so` (Android) on the device's library search path.
+
+Pass `--disable-neon` to use the scalar Mel-spectrogram matrix multiplication implementation. This is useful for comparing its output with the default Arm NEON implementation. Pass `--enable-timestamps` to include Whisper segment timestamp markers. The chunk length and decoder's fixed token input length are read from the model tensor dimensions at load time.
 
 Supported tasks are:
 

@@ -22,4 +22,4 @@ jobs:
           sudo apt-get install -y shellcheck
       - name: Run ShellCheck
         run: |
-          shellcheck scripts/*.sh
+          shellcheck --external-sources --source-path=SCRIPTDIR --check-sourced scripts/*.sh

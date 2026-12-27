@@ -14,7 +14,9 @@
 // limitations under the License.
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -23,8 +25,8 @@
 #include "audio_utils.h"
 #include "easy_timer.h"
 #include "logger.h"
+#include "model.h"
 #include "process.h"
-#include "whisper.h"
 
 namespace {
 
@@ -32,6 +34,30 @@ constexpr char kEnglishVocabPath[] = "./model/vocab_en.txt";
 constexpr char kChineseVocabPath[] = "./model/vocab_zh.txt";
 constexpr int kEnglishTaskCode = 50259;
 constexpr int kChineseTaskCode = 50260;
+
+WhisperBackend selectWhisperBackend(const char* const encoderPath, const char* const decoderPath)
+{
+    const auto encoderExtension = std::filesystem::path(encoderPath).extension();
+    const auto decoderExtension = std::filesystem::path(decoderPath).extension();
+    if ((encoderExtension != ".rknn" && encoderExtension != ".onnx") ||
+        (decoderExtension != ".rknn" && decoderExtension != ".onnx")) {
+        LOG(ERROR) << "Encoder and decoder model paths must have a .rknn or .onnx extension.";
+        return WhisperBackend::kInvalid;
+    }
+    if (encoderExtension != decoderExtension) {
+        LOG(ERROR) << "Encoder and decoder models must use the same format.";
+        return WhisperBackend::kInvalid;
+    }
+    if (encoderExtension == ".onnx") {
+#if ENABLE_ONNX_RUNTIME
+        return WhisperBackend::kOnnx;
+#else
+        LOG(ERROR) << "ONNX inference is disabled in this build.";
+        return WhisperBackend::kInvalid;
+#endif
+    }
+    return WhisperBackend::kRknn;
+}
 
 }  // namespace
 
@@ -68,6 +94,7 @@ int main(int argc, char** argv)
     const char* vocabPath = nullptr;
     int taskCode = 0;
 
+    // Check supported languages
     if (std::strcmp(task, "en") == 0) {
         vocabPath = kEnglishVocabPath;
         taskCode = kEnglishTaskCode;
@@ -80,10 +107,14 @@ int main(int argc, char** argv)
         return -1;
     }
 
+    const WhisperBackend backend = selectWhisperBackend(encoderPath, decoderPath);
+    if (backend == WhisperBackend::kInvalid) {
+        return -1;
+    }
+
     int result = 0;
-    int chunkLength = 0;
     EasyTimer timer;
-    RknnWhisperContext appContext;
+    WhisperModel model(backend);
     std::vector<float> audioData;
     std::vector<float> melFilters(kNumMels * kMelFilterSize);
     std::vector<VocabEntry> vocab(kVocabSize);
@@ -94,14 +125,14 @@ int main(int argc, char** argv)
     result = readAudio(audioPath, &audio);
     if (result != 0) {
         LOG(ERROR) << "Failed to read audio: result=" << result << ", path=" << audioPath;
-        goto cleanup;
+        return EXIT_FAILURE;
     }
 
     if (audio.numChannels == 2) {
         result = convertChannels(&audio);
         if (result != 0) {
             LOG(ERROR) << "Failed to convert audio channels: result=" << result;
-            goto cleanup;
+            return EXIT_FAILURE;
         }
     }
 
@@ -109,7 +140,7 @@ int main(int argc, char** argv)
         result = resampleAudio(&audio, audio.sampleRate, kSampleRate);
         if (result != 0) {
             LOG(ERROR) << "Failed to resample audio: result=" << result;
-            goto cleanup;
+            return EXIT_FAILURE;
         }
     }
     timer.tok();
@@ -123,48 +154,28 @@ int main(int argc, char** argv)
     if (result != 0) {
         LOG(ERROR) << "Failed to read Mel filters: result=" << result
                    << ", path=" << kMelFiltersPath;
-        goto cleanup;
+        return EXIT_FAILURE;
     }
 
     result = readVocab(vocabPath, vocab.data());
     if (result != 0) {
         LOG(ERROR) << "Failed to read vocabulary: result=" << result << ", path=" << vocabPath;
-        goto cleanup;
+        return EXIT_FAILURE;
     }
     timer.tok();
     timer.printTime("Read Mel filters and vocabulary");
 
-    timer.tik();
-    result = initializeWhisperModel(encoderPath, &appContext.encoderContext);
+    result = model.initialize(encoderPath, decoderPath);
     if (result != 0) {
-        LOG(ERROR) << "Failed to initialize Whisper encoder: result=" << result
-                   << ", path=" << encoderPath;
-        goto cleanup;
+        return EXIT_FAILURE;
     }
-    timer.tok();
-    timer.printTime("Initialize Whisper encoder");
-
-    result = getWhisperChunkLength(appContext.encoderContext, &chunkLength);
-    if (result != 0) {
-        goto cleanup;
-    }
+    const int chunkLength = model.chunkLength();
     audioData.resize(kNumMels * chunkLength * kSampleRate / kHopLength, 0.0f);
     LOG(INFO) << "Model chunk length: " << chunkLength << " seconds";
 
     timer.tik();
-    result = initializeWhisperModel(decoderPath, &appContext.decoderContext);
-    if (result != 0) {
-        LOG(ERROR) << "Failed to initialize Whisper decoder: result=" << result
-                   << ", path=" << decoderPath;
-        goto cleanup;
-    }
-    timer.tok();
-    timer.printTime("Initialize Whisper decoder");
-
-    timer.tik();
     preprocessAudio(&audio, melFilters.data(), audioData, chunkLength, enableNeon);
-    result = runWhisperInference(
-        &appContext,
+    result = model.transcribe(
         audioData,
         vocab.data(),
         taskCode,
@@ -172,7 +183,7 @@ int main(int argc, char** argv)
         transcriptionHypothesis);
     if (result != 0) {
         LOG(ERROR) << "Whisper inference failed: result=" << result;
-        goto cleanup;
+        return EXIT_FAILURE;
     }
     timer.tok();
     timer.printTime("Run Whisper inference");
@@ -195,16 +206,6 @@ int main(int argc, char** argv)
         LOG(INFO) << std::fixed << std::setprecision(3)
                   << "Real Time Factor (RTF): " << inferenceTime << " / " << audioLength
                   << " = " << realTimeFactor;
-    }
-
-cleanup:
-    result = releaseWhisperModel(&appContext.encoderContext);
-    if (result != 0) {
-        LOG(ERROR) << "Failed to release Whisper encoder: result=" << result;
-    }
-    result = releaseWhisperModel(&appContext.decoderContext);
-    if (result != 0) {
-        LOG(ERROR) << "Failed to release Whisper decoder: result=" << result;
     }
 
     return 0;

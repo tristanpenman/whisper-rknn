@@ -15,11 +15,15 @@
 #include "process.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <fftw3.h>
@@ -28,9 +32,82 @@
 #include <arm_neon.h>
 #endif
 
+#include "logger.h"
+#include "string_utils.h"
+
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+
+constexpr int kStartOfTranscriptToken = 50258;
+constexpr int kEndOfTextToken = 50257;
+constexpr int kChineseTaskToken = 50260;
+constexpr int kTranscribeToken = 50359;
+constexpr int kNoTimestampsToken = 50363;
+constexpr int kTimestampBeginToken = 50364;
+constexpr int kMaxInitialTimestampIndex = 50;
+constexpr int kMaxDecodeIterations = 1000;
+
+int timestampArgmax(const float* const logits, const std::vector<int>& generatedTokens)
+{
+    const bool isFirstToken = generatedTokens.empty();
+    const bool lastWasTimestamp =
+        !isFirstToken && generatedTokens.back() >= kTimestampBeginToken;
+    const bool penultimateWasTimestamp =
+        generatedTokens.size() < 2 || generatedTokens[generatedTokens.size() - 2] >= kTimestampBeginToken;
+
+    const float negativeInfinity = -std::numeric_limits<float>::infinity();
+    std::vector<float> filteredLogits(logits, logits + kVocabSize);
+    filteredLogits[kNoTimestampsToken] = negativeInfinity;
+
+    if (isFirstToken) {
+        std::fill(filteredLogits.begin(), filteredLogits.begin() + kTimestampBeginToken, negativeInfinity);
+        const int firstDisallowedTimestamp = kTimestampBeginToken + kMaxInitialTimestampIndex + 1;
+        std::fill(filteredLogits.begin() + firstDisallowedTimestamp, filteredLogits.end(), negativeInfinity);
+        const auto maximum = std::max_element(filteredLogits.begin(), filteredLogits.end());
+        return static_cast<int>(maximum - filteredLogits.begin());
+    }
+
+    if (lastWasTimestamp) {
+        if (penultimateWasTimestamp) {
+            std::fill(filteredLogits.begin() + kTimestampBeginToken, filteredLogits.end(), negativeInfinity);
+        } else {
+            std::fill(filteredLogits.begin(), filteredLogits.begin() + kEndOfTextToken, negativeInfinity);
+        }
+    }
+
+    const auto lastTimestamp = std::find_if(generatedTokens.rbegin(), generatedTokens.rend(), [](const int token) {
+        return token >= kTimestampBeginToken;
+    });
+    if (lastTimestamp != generatedTokens.rend()) {
+        int minimumTimestamp = *lastTimestamp;
+        if (!lastWasTimestamp || penultimateWasTimestamp) {
+            ++minimumTimestamp;
+        }
+        minimumTimestamp = std::min(minimumTimestamp, kVocabSize);
+        std::fill(
+            filteredLogits.begin() + kTimestampBeginToken,
+            filteredLogits.begin() + minimumTimestamp,
+            negativeInfinity);
+    }
+
+    const auto timestampBegin = filteredLogits.begin() + kTimestampBeginToken;
+    const float maxTimestampLogit = *std::max_element(timestampBegin, filteredLogits.end());
+    if (std::isfinite(maxTimestampLogit)) {
+        float timestampProbabilitySum = 0.0f;
+        for (auto iterator = timestampBegin; iterator != filteredLogits.end(); ++iterator) {
+            timestampProbabilitySum += std::exp(*iterator - maxTimestampLogit);
+        }
+        const float timestampLogProbability = maxTimestampLogit + std::log(timestampProbabilitySum);
+        const float maxTextLogit = *std::max_element(filteredLogits.begin(), timestampBegin);
+        if (timestampLogProbability > maxTextLogit) {
+            std::fill(filteredLogits.begin(), timestampBegin, negativeInfinity);
+        }
+    }
+
+    const auto maximum = std::max_element(filteredLogits.begin(), filteredLogits.end());
+    return static_cast<int>(maximum - filteredLogits.begin());
+}
 
 void padMelSpectrogram(
     const std::vector<float>& input,
@@ -471,4 +548,55 @@ int argmax(const float* array, int tokenIndex)
         }
     }
     return maxIndex - startIndex;
+}
+
+int decodeWhisperTokens(
+    const int tokenInputLength,
+    const VocabEntry* const vocab,
+    const int taskCode,
+    const bool enableTimestamps,
+    const std::function<int(std::vector<std::int64_t>&, int, float*)>& runDecoderStep,
+    TranscriptionHypothesis& hypothesis)
+{
+    const int initialPromptLength = enableTimestamps ? 3 : 4;
+    if (tokenInputLength <= initialPromptLength) {
+        LOG(ERROR) << "Decoder token input length is " << tokenInputLength << ", but at least "
+                   << initialPromptLength + 1 << " is required";
+        return -1;
+    }
+
+    const std::array<std::int64_t, 4> initialPrompt = {
+        kStartOfTranscriptToken, taskCode, kTranscribeToken, kNoTimestampsToken
+    };
+    std::vector<std::int64_t> tokens(tokenInputLength);
+    std::copy_n(initialPrompt.begin(), initialPromptLength, tokens.begin());
+    std::vector<float> logits(kVocabSize);
+    TranscriptionHypothesis decoded;
+
+    int result = 0;
+    int tokenCount = initialPromptLength;
+    for (int iteration = 0; tokenCount < tokenInputLength && iteration < kMaxDecodeIterations; ++iteration) {
+        result = runDecoderStep(tokens, tokenCount - 1, logits.data());
+        if (result < 0) {
+            return result;
+        }
+        const int nextToken = enableTimestamps
+            ? timestampArgmax(logits.data(), decoded.tokenIds)
+            : argmax(logits.data(), 0);
+        decoded.tokenIds.push_back(nextToken);
+        decoded.text += vocab[nextToken].token;
+        if (nextToken == kEndOfTextToken) {
+            break;
+        }
+        tokens[tokenCount++] = nextToken;
+    }
+
+    replaceSubstring(decoded.text, "\\u0120", " ");
+    replaceSubstring(decoded.text, "<|endoftext|>", "");
+    replaceSubstring(decoded.text, "\\n", "");
+    if (taskCode == kChineseTaskToken && !decoded.text.empty()) {
+        decoded.text = decodeBase64(decoded.text);
+    }
+    hypothesis = std::move(decoded);
+    return result;
 }
