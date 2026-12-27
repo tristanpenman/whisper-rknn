@@ -16,15 +16,19 @@
 #include "whisper_rknn.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <utility>
 #include <vector>
 
+#include <rknn_api.h>
+
 #include "logger.h"
 #include "rknn_utils.h"
 
 namespace whisper_rknn {
+
 namespace {
 
 int runEncoder(
@@ -97,7 +101,7 @@ int runDecoder(
 
     return decodeWhisperTokens(
         tokenInputLength, vocab, taskCode, enableTimestamps,
-        [&](std::vector<std::int64_t>& tokens, int tokenIndex, float* logits) {
+        [&](std::vector<std::int64_t>& tokens, const int tokenIndex, float* const logits) {
             inputs[0].buf = tokens.data();
             int result = rknn_inputs_set(appContext->rknnContext, 2, inputs);
             if (result < 0) {
@@ -119,9 +123,8 @@ int runDecoder(
                 return result;
             }
 
-            const auto* decoderOutput = static_cast<const float*>(outputs[0].buf);
-            std::copy_n(decoderOutput + static_cast<std::size_t>(tokenIndex) * kVocabSize,
-                kVocabSize, logits);
+            const float* const decoderOutput = static_cast<const float*>(outputs[0].buf);
+            std::copy_n(decoderOutput + static_cast<std::size_t>(tokenIndex) * kVocabSize, kVocabSize, logits);
             rknn_outputs_release(appContext->rknnContext, 1, outputs);
             return result;
         },

@@ -15,10 +15,9 @@
 
 #pragma once
 
-#include <string>
 #include <vector>
 
-#include "rknn_api.h"
+#include <rknn_api.h>
 
 #include "process.h"
 

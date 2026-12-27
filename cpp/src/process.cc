@@ -17,8 +17,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -46,7 +48,7 @@ constexpr int kTimestampBeginToken = 50364;
 constexpr int kMaxInitialTimestampIndex = 50;
 constexpr int kMaxDecodeIterations = 1000;
 
-int timestampArgmax(const float* logits, const std::vector<int>& generatedTokens)
+int timestampArgmax(const float* const logits, const std::vector<int>& generatedTokens)
 {
     const bool isFirstToken = generatedTokens.empty();
     const bool lastWasTimestamp =
@@ -74,7 +76,7 @@ int timestampArgmax(const float* logits, const std::vector<int>& generatedTokens
         }
     }
 
-    auto lastTimestamp = std::find_if(generatedTokens.rbegin(), generatedTokens.rend(), [](int token) {
+    const auto lastTimestamp = std::find_if(generatedTokens.rbegin(), generatedTokens.rend(), [](const int token) {
         return token >= kTimestampBeginToken;
     });
     if (lastTimestamp != generatedTokens.rend()) {
@@ -549,10 +551,10 @@ int argmax(const float* array, int tokenIndex)
 }
 
 int decodeWhisperTokens(
-    int tokenInputLength,
-    const VocabEntry* vocab,
-    int taskCode,
-    bool enableTimestamps,
+    const int tokenInputLength,
+    const VocabEntry* const vocab,
+    const int taskCode,
+    const bool enableTimestamps,
     const std::function<int(std::vector<std::int64_t>&, int, float*)>& runDecoderStep,
     TranscriptionHypothesis& hypothesis)
 {

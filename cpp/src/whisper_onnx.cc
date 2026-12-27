@@ -37,7 +37,10 @@ std::vector<std::int64_t> tensorShape(
         throw std::runtime_error(std::string(tensorName) + " has an unexpected element type");
     }
     auto shape = tensor.GetShape();
-    if (std::any_of(shape.begin(), shape.end(), [](const std::int64_t size) { return size <= 0; })) {
+    const bool hasNonPositiveDimension = std::any_of(shape.begin(), shape.end(), [](const std::int64_t size) {
+        return size <= 0;
+    });
+    if (hasNonPositiveDimension) {
         throw std::runtime_error(std::string(tensorName) + " must have fixed positive dimensions");
     }
     return shape;
@@ -134,7 +137,7 @@ int OnnxWhisperContext::chunkLength() const
 
 int OnnxWhisperContext::transcribe(
     const std::vector<float>& melSpectrogram,
-    const VocabEntry* vocab,
+    const VocabEntry* const vocab,
     const int taskCode,
     const bool enableTimestamps,
     TranscriptionHypothesis& hypothesis)
