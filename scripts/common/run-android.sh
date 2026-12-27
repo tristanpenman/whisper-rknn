@@ -14,20 +14,26 @@ REMOTE_LIB_DIR="${REMOTE_DIR}/lib"
 # Parse argument
 DEVICE_IP="${1:-}"
 MODEL_DIR="${2:-model}"
-RKNN_DECODER="${3:-${MODEL_DIR}/whisper_decoder_base_20s.rknn}"
-RKNN_ENCODER="${4:-${MODEL_DIR}/whisper_encoder_base_20s.rknn}"
+DECODER_PATH="${3:-${MODEL_DIR}/whisper_decoder_base_20s.rknn}"
+ENCODER_PATH="${4:-${MODEL_DIR}/whisper_encoder_base_20s.rknn}"
 SAMPLE_PATH="${5:-${ROOT_DIR}/samples/jfk.wav}"
+
+# Optional ONNX runtime
+ONNX_RUNTIME=""
+if [[ "${ENCODER_PATH}" == *.onnx && "${DECODER_PATH}" == *.onnx ]]; then
+  ONNX_RUNTIME="${ROOT_DIR}/thirdparty/onnxruntime/Android/arm64-v8a/libonnxruntime.so"
+fi
 
 # Check device IP argument
 if [[ -z "${DEVICE_IP}" ]]; then
   cat <<USAGE
-Usage: $0 <device-ip> [model-dir] [rknn-decoder] [rknn-encoder] [sample-path]
+Usage: $0 <device-ip> [model-dir] [decoder] [encoder] [sample-path]
 
 Arguments:
   device-ip    IP address (or host) of the target device, as used by 'adb connect'.
-  model-dir    Directory containing the RKNN model files (default model/).
-  rknn-decoder Path to the RKNN decoder model (default <model-dir>/whisper_decoder_base_20s.rknn)
-  rknn-encoder Path to the RKNN encoder model (default <model-dir>/whisper_encoder_base_20s.rknn)
+  model-dir    Directory containing the models and text assets (default model/).
+  decoder      Decoder model (default <model-dir>/whisper_decoder_base_20s.rknn).
+  encoder      Encoder model (default <model-dir>/whisper_encoder_base_20s.rknn).
   sample-path  Path to a sample audio file to transcribe (default jfk.wav in the samples directory).
 
 Environment variables:
@@ -77,17 +83,22 @@ if [[ ! -f "${MODEL_DIR}/vocab_en.txt" ]]; then
 fi
 echo "Found vocab_en.txt"
 
-if [[ ! -f "${RKNN_DECODER}" ]]; then
-  echo "Error: RKNN decoder model '${RKNN_DECODER}' does not exist." >&2
+if [[ ! -f "${DECODER_PATH}" ]]; then
+  echo "Error: decoder model '${DECODER_PATH}' does not exist." >&2
   exit 1
 fi
-echo "Found RKNN Decoder: ${RKNN_DECODER}"
+echo "Found decoder: ${DECODER_PATH}"
 
-if [[ ! -f "${RKNN_ENCODER}" ]]; then
-  echo "Error: RKNN encoder model '${RKNN_ENCODER}' does not exist." >&2
+if [[ ! -f "${ENCODER_PATH}" ]]; then
+  echo "Error: encoder model '${ENCODER_PATH}' does not exist." >&2
   exit 1
 fi
-echo "Found RKNN Encoder: ${RKNN_ENCODER}"
+echo "Found encoder: ${ENCODER_PATH}"
+
+if [[ -n "${ONNX_RUNTIME}" && ( ! -f "${ONNX_RUNTIME}" || ! -r "${ONNX_RUNTIME}" ) ]]; then
+  echo "Error: ONNX Runtime '${ONNX_RUNTIME}' is missing or unreadable." >&2
+  exit 1
+fi
 
 echo "All preconditions satisfied."
 
@@ -118,6 +129,25 @@ fi
 echo "Using device: ${SERIAL}"
 ADB=(adb -s "${SERIAL}")
 
+# ADB sends shell commands as a single string for the device shell to parse.
+shell_quote() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+encoder_dir=model
+decoder_dir=model
+if [[ "${ENCODER_PATH##*/}" == "${DECODER_PATH##*/}" ]]; then
+  encoder_dir=model/encoder
+  decoder_dir=model/decoder
+fi
+remote_encoder="${encoder_dir}/${ENCODER_PATH##*/}"
+remote_decoder="${decoder_dir}/${DECODER_PATH##*/}"
+remote_dir_arg="$(shell_quote "${REMOTE_DIR}")"
+encoder_dir_arg="${remote_dir_arg}/${encoder_dir}"
+decoder_dir_arg="${remote_dir_arg}/${decoder_dir}"
+encoder_arg="$(shell_quote "${remote_encoder}")"
+decoder_arg="$(shell_quote "${remote_decoder}")"
+
 # -----------------------------------------------------------------------------
 # Sync helpers
 # -----------------------------------------------------------------------------
@@ -133,13 +163,14 @@ local_size() {
 sync_model() {
   local src="$1"
   local dst="$2"
-  local name lsize rsize
-  name="$(basename "${dst}")"
+  local name lsize rsize dst_arg
+  name="${dst##*/}"
+  dst_arg="$(shell_quote "${dst}")"
 
   lsize="$(local_size "${src}")"
   # A missing remote file makes stat exit non-zero; tolerate it (rsize stays
   # empty) so set -o pipefail / set -e don't abort the script on first push.
-  rsize="$("${ADB[@]}" shell "stat -c%s '${dst}' 2>/dev/null" | tr -d '\r' || true)"
+  rsize="$("${ADB[@]}" shell "stat -c%s ${dst_arg} 2>/dev/null" | tr -d '\r' || true)"
 
   if [[ "${rsize}" == "${lsize}" ]]; then
     echo "Up to date (${lsize} bytes): ${dst}"
@@ -157,24 +188,27 @@ sync_model() {
 echo
 echo "=== Push files to device ==="
 
-"${ADB[@]}" shell mkdir -p "${REMOTE_MODEL_DIR}" "${REMOTE_LIB_DIR}"
+"${ADB[@]}" shell "mkdir -p ${encoder_dir_arg} ${decoder_dir_arg} ${remote_dir_arg}/lib"
 
 # Push binaries
 "${ADB[@]}" push "${WHISPER_RKNN_BIN}" "${REMOTE_DIR}/${BINARY_NAME}"
 "${ADB[@]}" push "${ROOT_DIR}/thirdparty/rknpu2/Android/arm64-v8a/librknnrt.so" "${REMOTE_LIB_DIR}/"
+if [[ -n "${ONNX_RUNTIME}" ]]; then
+  sync_model "${ONNX_RUNTIME}" "${REMOTE_LIB_DIR}/libonnxruntime.so"
+fi
 
 # Push model text files
 "${ADB[@]}" push "${MODEL_DIR}/mel_80_filters.txt" "${REMOTE_MODEL_DIR}/"
 "${ADB[@]}" push "${MODEL_DIR}/vocab_en.txt" "${REMOTE_MODEL_DIR}/"
 
 # Model files are large; only push when missing or changed on the device.
-sync_model "${RKNN_DECODER}" "${REMOTE_MODEL_DIR}/decoder.rknn"
-sync_model "${RKNN_ENCODER}" "${REMOTE_MODEL_DIR}/encoder.rknn"
+sync_model "${DECODER_PATH}" "${REMOTE_DIR}/${remote_decoder}"
+sync_model "${ENCODER_PATH}" "${REMOTE_DIR}/${remote_encoder}"
 
 # sample
 sync_model "${SAMPLE_PATH}" "${REMOTE_DIR}/sample.wav"
 
-"${ADB[@]}" shell chmod 755 "${REMOTE_DIR}/${BINARY_NAME}"
+"${ADB[@]}" shell "chmod 755 ${remote_dir_arg}/${BINARY_NAME}"
 
 # -----------------------------------------------------------------------------
 # Transcribe sample
@@ -187,6 +221,5 @@ echo "=== Start ${BINARY_NAME} on ${SERIAL} ==="
 # streams live; without a tty it stays block-buffered and nothing appears until
 # the process exits. Merge stderr into stdout so both are shown.
 "${ADB[@]}" shell -t -t \
-  "cd ${REMOTE_DIR} && LD_LIBRARY_PATH=${REMOTE_LIB_DIR} ./${BINARY_NAME} \
-  --enable-timestamps ${REMOTE_MODEL_DIR}/encoder.rknn ${REMOTE_MODEL_DIR}/decoder.rknn \
-  en ${REMOTE_DIR}/sample.wav 2>&1"
+  "cd ${remote_dir_arg} && LD_LIBRARY_PATH=\"\$PWD/lib\" ./${BINARY_NAME} \
+  --enable-timestamps ${encoder_arg} ${decoder_arg} en sample.wav 2>&1"

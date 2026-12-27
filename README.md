@@ -276,7 +276,7 @@ The CLI accepts the encoder, decoder, transcription task, and input audio path a
   <encoder_path> <decoder_path> <task> <audio_path>
 ```
 
-Both batch and streaming select RKNN for a pair of `.rknn` paths and the CPU backend for a pair of `.onnx` paths. The latter requires `ENABLE_ONNX_RUNTIME` and loads ONNX Runtime on demand. For a device deployment, put `libonnxruntime.so.1` (Linux) or `libonnxruntime.so` (Android) on the device's library search path before running with ONNX models.
+Both batch and streaming select RKNN for a pair of `.rknn` paths and the CPU backend for a pair of `.onnx` paths. The latter requires `ENABLE_ONNX_RUNTIME` and loads ONNX Runtime on demand. The runner scripts deploy the runtime for an ONNX model pair. For manual deployments, put `libonnxruntime.so.1` (Linux) or `libonnxruntime.so` (Android) on the device's library search path.
 
 Pass `--disable-neon` to use the scalar Mel-spectrogram matrix multiplication implementation. This is useful for comparing its output with the default Arm NEON implementation. Pass `--enable-timestamps` to include Whisper segment timestamp markers. The chunk length and decoder's fixed token input length are read from the model tensor dimensions at load time.
 
