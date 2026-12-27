@@ -38,11 +38,7 @@ struct RknnWhisperContext
     RknnAppContext decoderContext;
 };
 
-struct TranscriptionHypothesis
-{
-    std::vector<int> tokenIds;
-    std::string text;
-};
+using ::TranscriptionHypothesis;
 
 int initializeWhisperModel(const char* modelPath, RknnAppContext* appContext);
 int releaseWhisperModel(RknnAppContext* appContext);

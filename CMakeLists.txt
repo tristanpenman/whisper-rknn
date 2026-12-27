@@ -185,8 +185,11 @@ if (ENABLE_ONNX_RUNTIME)
         IMPORTED_LOCATION "${ONNXRUNTIME_PATH}/${CMAKE_SYSTEM_NAME}/${WHISPER_RKNN_ARCH}/libonnxruntime.so"
         INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_PATH}/include"
     )
+    add_library(whisper-onnx STATIC cpp/src/whisper_onnx.cc)
+    target_link_libraries(whisper-onnx PRIVATE ONNXRuntime::ONNXRuntime)
     # Keep the runtime optional until the batch CLI references its symbols.
     target_link_libraries(whisper-rknn
+        whisper-onnx
         -Wl,--push-state,--as-needed
         ONNXRuntime::ONNXRuntime
         -Wl,--pop-state
