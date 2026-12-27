@@ -10,15 +10,16 @@
 
 ### Native CPU fallback
 
-- Reuse the 20-second Whisper base ONNX encoder and decoder, or export them with `./scripts/convert-whisper.sh --onnx-only base 20`.
-- Add an [ONNX Runtime C++](https://onnxruntime.ai/docs/get-started/with-cpp.html) backend.
-  - Share audio preprocessing and decoding logic with RKNN.
-  - Wire up batch transcription first, then streaming.
+- ~~Reuse the 20-second Whisper base ONNX encoder and decoder, or export them with `./scripts/convert-whisper.sh --onnx-only base 20`.~~
+- ~~Add an [ONNX Runtime C++](https://onnxruntime.ai/docs/get-started/with-cpp.html) backend.~~
+  - ~~Share audio preprocessing and decoding logic with RKNN.~~
+  - ~~Wire up batch transcription first, then streaming.~~
 - Add a CPU-only Linux build that runs without RKNN, and let users select it with `--backend cpu`.
 - Add opt-in automatic fallback on RK3588 when the NPU or RKNN runtime is unavailable at startup.
   - Load the RKNN library on demand and configure the ONNX model paths separately.
 - Compare C++ CPU output with the Python ONNX demo on the English and Chinese samples.
-  - Test streaming and fallback, run both Docker build checks, and measure CPU speed on RK3588.
+  - ~~Run both Docker build checks.~~
+  - Test streaming and fallback, and measure CPU speed on RK3588.
 
 ## Streaming
 
@@ -26,7 +27,7 @@
   - ~~[Whisper-Streaming](https://github.com/ufal/whisper_streaming)~~
   - ~~[SimulStreaming](https://github.com/ufal/SimulStreaming)~~
 - ~~RKNN implementation of streaming~~
-- Vanilla C++ implementation of streaming
+- ~~Vanilla C++ implementation of streaming~~
 
 ## Fallbacks
 
@@ -45,12 +46,12 @@
 ## Testing
 
 - ~~Print real-time factor stats~~
-- Sample wave files in different languages
+- ~~Sample wave files in different languages~~
 - Decoder loop stats
 - Evaluation scripts
 
 ## Conversion
 
 - ~~Basic model conversion script~~
-- Document conversion process in README
+- ~~Document conversion process in README~~
 - Alternative conversion path for streaming (maybe)
