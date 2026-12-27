@@ -72,7 +72,7 @@ This project targets Rockchip Linux and Android devices based on the RK3588. CMa
 * `cpp/tests/` - Native unit tests.
 * `notes/` - Design notes and implementation research.
 * `scripts/` - Linux and Android build helper scripts.
-* `thirdparty/` - Bundled RKNN, libsndfile, and FFTW headers and prebuilt libraries.
+* `thirdparty/` - Bundled RKNN, libsndfile, FFTW, and ONNX Runtime headers and prebuilt libraries.
 * `CMakeLists.txt` - Shared CMake build configuration.
 * `Dockerfile.android` - Android NDK build environment.
 * `Dockerfile.native` - Linux/aarch64 cross-build environment.
@@ -89,6 +89,10 @@ This project targets Rockchip Linux and Android devices based on the RK3588. CMa
 | GoogleTest                  | Builds the native unit-test executable.             |
 
 RKNN, libsndfile, and FFTW are provided under `thirdparty/`. JSON for Modern C++ and GoogleTest are fetched by CMake while configuring the build.
+
+The [ONNX Runtime 1.32.0 Linux ARM64 CPU release](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0) is vendored for the planned CPU backend. The [headers](thirdparty/onnxruntime/include/) and [shared libraries](thirdparty/onnxruntime/Linux/aarch64/) come from `onnxruntime-linux-aarch64-1.32.0.tgz`.
+
+The [Android ARM64 shared library](thirdparty/onnxruntime/Android/arm64-v8a/libonnxruntime.so) comes from `jni/arm64-v8a/libonnxruntime.so` in the matching [ONNX Runtime 1.32.0 Android AAR](https://central.sonatype.com/artifact/com.microsoft.onnxruntime/onnxruntime-android/1.32.0).
 
 ## Models and Data
 
