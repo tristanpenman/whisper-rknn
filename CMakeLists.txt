@@ -157,6 +157,22 @@ target_link_libraries(whisper-rknn
     nlohmann_json::nlohmann_json
 )
 
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND WHISPER_RKNN_ARCH STREQUAL "aarch64") OR
+   (ANDROID AND WHISPER_RKNN_ARCH STREQUAL "arm64-v8a"))
+    set(ONNXRUNTIME_PATH "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime")
+    add_library(ONNXRuntime::ONNXRuntime SHARED IMPORTED)
+    set_target_properties(ONNXRuntime::ONNXRuntime PROPERTIES
+        IMPORTED_LOCATION "${ONNXRUNTIME_PATH}/${CMAKE_SYSTEM_NAME}/${WHISPER_RKNN_ARCH}/libonnxruntime.so"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_PATH}/include"
+    )
+    # Keep the runtime optional until the batch CLI references its symbols.
+    target_link_libraries(whisper-rknn
+        -Wl,--push-state,--as-needed
+        ONNXRuntime::ONNXRuntime
+        -Wl,--pop-state
+    )
+endif()
+
 target_link_libraries(whisper-rknn-streaming
     ${RKNN_RUNTIME_LIB}
     ${LIBFFTW}
