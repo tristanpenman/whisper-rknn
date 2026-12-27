@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <vector>
@@ -71,6 +72,26 @@ void logStreamingUpdate(
               << renderTokens(update.provisionalTokens, vocab, decodeChinese);
 }
 
+bool validateWhisperModelPaths(const char* encoderPath, const char* decoderPath)
+{
+    const auto encoderExtension = std::filesystem::path(encoderPath).extension();
+    const auto decoderExtension = std::filesystem::path(decoderPath).extension();
+    if ((encoderExtension != ".rknn" && encoderExtension != ".onnx") ||
+        (decoderExtension != ".rknn" && decoderExtension != ".onnx")) {
+        LOG(ERROR) << "Encoder and decoder model paths must have a .rknn or .onnx extension.";
+        return false;
+    }
+    if (encoderExtension != decoderExtension) {
+        LOG(ERROR) << "Encoder and decoder models must use the same format.";
+        return false;
+    }
+    if (encoderExtension == ".onnx") {
+        LOG(ERROR) << "ONNX inference is not yet supported. Please provide two .rknn models.";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -116,6 +137,10 @@ int main(int argc, char** argv)
     } else {
         LOG(ERROR) << "Currently only English or Chinese recognition tasks are supported. "
                       "Please specify <task> as en or zh.";
+        return -1;
+    }
+
+    if (!validateWhisperModelPaths(encoderPath, decoderPath)) {
         return -1;
     }
 

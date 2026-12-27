@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -32,6 +33,26 @@ constexpr char kEnglishVocabPath[] = "./model/vocab_en.txt";
 constexpr char kChineseVocabPath[] = "./model/vocab_zh.txt";
 constexpr int kEnglishTaskCode = 50259;
 constexpr int kChineseTaskCode = 50260;
+
+bool validateWhisperModelPaths(const char* encoderPath, const char* decoderPath)
+{
+    const auto encoderExtension = std::filesystem::path(encoderPath).extension();
+    const auto decoderExtension = std::filesystem::path(decoderPath).extension();
+    if ((encoderExtension != ".rknn" && encoderExtension != ".onnx") ||
+        (decoderExtension != ".rknn" && decoderExtension != ".onnx")) {
+        LOG(ERROR) << "Encoder and decoder model paths must have a .rknn or .onnx extension.";
+        return false;
+    }
+    if (encoderExtension != decoderExtension) {
+        LOG(ERROR) << "Encoder and decoder models must use the same format.";
+        return false;
+    }
+    if (encoderExtension == ".onnx") {
+        LOG(ERROR) << "ONNX inference is not yet supported. Please provide two .rknn models.";
+        return false;
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -68,6 +89,7 @@ int main(int argc, char** argv)
     const char* vocabPath = nullptr;
     int taskCode = 0;
 
+    // Check supported languages
     if (std::strcmp(task, "en") == 0) {
         vocabPath = kEnglishVocabPath;
         taskCode = kEnglishTaskCode;
@@ -77,6 +99,10 @@ int main(int argc, char** argv)
     } else {
         LOG(ERROR) << "Currently only English or Chinese recognition tasks are supported. "
                       "Please specify <task> as en or zh.";
+        return -1;
+    }
+
+    if (!validateWhisperModelPaths(encoderPath, decoderPath)) {
         return -1;
     }
 
