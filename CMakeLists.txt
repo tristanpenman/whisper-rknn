@@ -70,6 +70,22 @@ if(NOT EXISTS ${RKNN_INCLUDE_DIR}/rknn_api.h)
 endif()
 
 # -----------------------------------------------------------------------------
+# onnx runtime
+# -----------------------------------------------------------------------------
+
+option(ENABLE_ONNX_RUNTIME "Build the onnx-runtime backend" ON)
+
+if(ENABLE_ONNX_RUNTIME)
+    if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND WHISPER_RKNN_ARCH STREQUAL "aarch64") OR
+    (ANDROID AND WHISPER_RKNN_ARCH STREQUAL "arm64-v8a"))
+        set(ONNXRUNTIME_PATH "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime")
+        add_library(ONNXRuntime::ONNXRuntime SHARED IMPORTED)
+    else()
+        message(FATAL_ERROR "ONNX Runtime not available for the current platform.")
+    endif()
+endif()
+
+# -----------------------------------------------------------------------------
 # JSON for Modern C++
 # -----------------------------------------------------------------------------
 
@@ -107,7 +123,7 @@ add_executable(whisper-rknn
     cpp/src/process.cc
     cpp/src/rknn_utils.cc
     cpp/src/string_utils.cc
-    cpp/src/whisper.cc
+    cpp/src/whisper_rknn.cc
 )
 
 add_executable(whisper-rknn-streaming
@@ -120,7 +136,7 @@ add_executable(whisper-rknn-streaming
     cpp/src/rknn_utils.cc
     cpp/src/streaming.cc
     cpp/src/string_utils.cc
-    cpp/src/whisper.cc
+    cpp/src/whisper_rknn.cc
 )
 
 # candidate.c exposes a C++ API despite retaining the requested .c filename.
@@ -157,10 +173,14 @@ target_link_libraries(whisper-rknn
     nlohmann_json::nlohmann_json
 )
 
-if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND WHISPER_RKNN_ARCH STREQUAL "aarch64") OR
-   (ANDROID AND WHISPER_RKNN_ARCH STREQUAL "arm64-v8a"))
-    set(ONNXRUNTIME_PATH "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime")
-    add_library(ONNXRuntime::ONNXRuntime SHARED IMPORTED)
+target_link_libraries(whisper-rknn-streaming
+    ${RKNN_RUNTIME_LIB}
+    ${LIBFFTW}
+    ${LIBSNDFILE}
+    nlohmann_json::nlohmann_json
+)
+
+if (ENABLE_ONNX_RUNTIME)
     set_target_properties(ONNXRuntime::ONNXRuntime PROPERTIES
         IMPORTED_LOCATION "${ONNXRUNTIME_PATH}/${CMAKE_SYSTEM_NAME}/${WHISPER_RKNN_ARCH}/libonnxruntime.so"
         INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_PATH}/include"
@@ -172,13 +192,6 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND WHISPER_RKNN_ARCH STREQUAL "aarch64")
         -Wl,--pop-state
     )
 endif()
-
-target_link_libraries(whisper-rknn-streaming
-    ${RKNN_RUNTIME_LIB}
-    ${LIBFFTW}
-    ${LIBSNDFILE}
-    nlohmann_json::nlohmann_json
-)
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Android")
     target_link_libraries(whisper-rknn

@@ -25,7 +25,7 @@
 #include "easy_timer.h"
 #include "logger.h"
 #include "process.h"
-#include "whisper.h"
+#include "whisper_rknn.h"
 
 namespace {
 
@@ -58,6 +58,8 @@ bool validateWhisperModelPaths(const char* encoderPath, const char* decoderPath)
 
 int main(int argc, char** argv)
 {
+    using namespace whisper_rknn;
+
     Logger::configure();
 
     bool enableNeon = true;

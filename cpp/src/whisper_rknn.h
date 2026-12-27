@@ -1,4 +1,5 @@
 // Copyright (c) 2024 by Rockchip Electronics Co., Ltd. All Rights Reserved.
+// Copyright (c) 2026 Tristan Penman
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -20,6 +21,8 @@
 #include "rknn_api.h"
 
 #include "process.h"
+
+namespace whisper_rknn {
 
 struct RknnAppContext
 {
@@ -51,3 +54,5 @@ int runWhisperInference(
     int taskCode,
     bool enableTimestamps,
     TranscriptionHypothesis& transcriptionHypothesis);
+
+}  // namespace whisper_rknn
