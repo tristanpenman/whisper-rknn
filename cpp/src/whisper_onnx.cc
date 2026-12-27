@@ -6,12 +6,17 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <dlfcn.h>
+
+#define ORT_API_MANUAL_INIT
 #include <onnxruntime_cxx_api.h>
+#undef ORT_API_MANUAL_INIT
 
 #include "logger.h"
 
@@ -23,6 +28,37 @@ constexpr char kEncoderInputName[] = "x";
 constexpr char kDecoderTokenName[] = "tokens";
 constexpr char kDecoderAudioName[] = "audio";
 constexpr int kMelFramesPerSecond = kSampleRate / kHopLength;
+
+#if defined(__ANDROID__)
+constexpr char kRuntimeLibrary[] = "libonnxruntime.so";
+#else
+constexpr char kRuntimeLibrary[] = "libonnxruntime.so.1";
+#endif
+
+void initializeRuntime()
+{
+    // Keep the library loaded for the lifetime of the API table cached by ONNX Runtime's C++ wrapper.
+    static void* const handle = [] {
+        const auto closeLibrary = [](void* const library) { dlclose(library); };
+        std::unique_ptr<void, decltype(closeLibrary)> library(
+            dlopen(kRuntimeLibrary, RTLD_NOW | RTLD_LOCAL), closeLibrary);
+        if (!library) {
+            throw std::runtime_error(std::string("Could not load ") + kRuntimeLibrary + ": " + dlerror());
+        }
+
+        const auto getApiBase = reinterpret_cast<decltype(&OrtGetApiBase)>(dlsym(library.get(), "OrtGetApiBase"));
+        if (getApiBase == nullptr) {
+            throw std::runtime_error("ONNX Runtime library does not export OrtGetApiBase");
+        }
+        const OrtApi* const api = getApiBase()->GetApi(ORT_API_VERSION);
+        if (api == nullptr) {
+            throw std::runtime_error("ONNX Runtime library does not support the required API version");
+        }
+        Ort::InitApi(api);
+        return library.release();
+    }();
+    (void)handle;
+}
 
 std::vector<std::int64_t> tensorShape(
     const Ort::TypeInfo& type,
@@ -66,6 +102,7 @@ OnnxWhisperContext::~OnnxWhisperContext() = default;
 int OnnxWhisperContext::initialize(const char* const encoderPath, const char* const decoderPath)
 {
     try {
+        initializeRuntime();
         auto state = std::make_unique<State>();
         const Ort::SessionOptions options;
         state->encoder_ = Ort::Session(state->environment_, encoderPath, options);

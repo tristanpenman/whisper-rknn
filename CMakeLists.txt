@@ -79,7 +79,6 @@ if(ENABLE_ONNX_RUNTIME)
     if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND WHISPER_RKNN_ARCH STREQUAL "aarch64") OR
     (ANDROID AND WHISPER_RKNN_ARCH STREQUAL "arm64-v8a"))
         set(ONNXRUNTIME_PATH "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime")
-        add_library(ONNXRuntime::ONNXRuntime SHARED IMPORTED)
     else()
         message(FATAL_ERROR "ONNX Runtime not available for the current platform.")
     endif()
@@ -120,6 +119,7 @@ add_executable(whisper-rknn
     cpp/src/file_utils.cc
     cpp/src/logger.cc
     cpp/src/main.cc
+    cpp/src/model.cc
     cpp/src/process.cc
     cpp/src/rknn_utils.cc
     cpp/src/string_utils.cc
@@ -132,6 +132,7 @@ add_executable(whisper-rknn-streaming
     cpp/src/file_utils.cc
     cpp/src/local_agreement.cc
     cpp/src/logger.cc
+    cpp/src/model.cc
     cpp/src/process.cc
     cpp/src/rknn_utils.cc
     cpp/src/streaming.cc
@@ -180,20 +181,16 @@ target_link_libraries(whisper-rknn-streaming
     nlohmann_json::nlohmann_json
 )
 
-if (ENABLE_ONNX_RUNTIME)
-    set_target_properties(ONNXRuntime::ONNXRuntime PROPERTIES
-        IMPORTED_LOCATION "${ONNXRUNTIME_PATH}/${CMAKE_SYSTEM_NAME}/${WHISPER_RKNN_ARCH}/libonnxruntime.so"
-        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_PATH}/include"
-    )
+if(ENABLE_ONNX_RUNTIME)
     add_library(whisper-onnx STATIC cpp/src/whisper_onnx.cc)
-    target_link_libraries(whisper-onnx PRIVATE ONNXRuntime::ONNXRuntime)
-    # Keep the runtime optional until the batch CLI references its symbols.
-    target_link_libraries(whisper-rknn
-        whisper-onnx
-        -Wl,--push-state,--as-needed
-        ONNXRuntime::ONNXRuntime
-        -Wl,--pop-state
-    )
+    target_include_directories(whisper-onnx SYSTEM PRIVATE "${ONNXRUNTIME_PATH}/include")
+    target_link_libraries(whisper-onnx PRIVATE ${CMAKE_DL_LIBS})
+    foreach(target IN ITEMS whisper-rknn whisper-rknn-streaming)
+        target_compile_definitions(${target} PRIVATE ENABLE_ONNX_RUNTIME=1)
+        target_link_libraries(${target} whisper-onnx)
+        set_property(TARGET ${target} APPEND PROPERTY BUILD_RPATH
+            "${ONNXRUNTIME_PATH}/${CMAKE_SYSTEM_NAME}/${WHISPER_RKNN_ARCH}")
+    endforeach()
 endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Android")
