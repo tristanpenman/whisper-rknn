@@ -246,12 +246,14 @@ Build the CLI for a 64-bit Rockchip Linux target using the Docker wrapper:
 ./scripts/build-native.sh docker
 ```
 
-The resulting executable is written to `build-native/whisper_rknn`. Because this is an aarch64 cross-build intended for a Rockchip target, it cannot be run directly on a typical x86 development machine.
+The resulting executable is written to `build-native/bin/whisper-rknn`. Because this is an aarch64 cross-build intended for a Rockchip target, it cannot be run directly on a typical x86 development machine.
+
+To deploy the CLI and run a batch transcription over SSH, run `./scripts/run-native-batch.sh user@device` from the repository root. The script defaults to `model/` and `samples/jfk.wav`. It deploys to `.whisper-rknn` in the SSH user's home directory unless `REMOTE_DIR` is set.
 
 Copy the executable, model files, data assets, and RKNN runtime library to the device. For example:
 
 ```bash
-scp build-native/whisper_rknn user@device:/opt/whisper-rknn/
+scp build-native/bin/whisper-rknn user@device:/opt/whisper-rknn/
 scp encoder.rknn decoder.rknn user@device:/opt/whisper-rknn/model/
 scp model/mel_80_filters.txt model/vocab_en.txt model/vocab_zh.txt \
   user@device:/opt/whisper-rknn/model/
